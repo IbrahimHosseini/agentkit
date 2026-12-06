@@ -23,6 +23,10 @@ The vendored files are not changed. To refresh them, copy the folder again from 
 |---|---|---|
 | `codex/karpathy-guidelines.md` | Adapted from https://github.com/forrestchang/andrej-karpathy-skills (`karpathy-guidelines`). Close paraphrase, written for Codex. | See source. I could not read the upstream LICENSE file. |
 
+### ECC architect
+
+The `architect` role incorporates the [ECC architect instructions](https://github.com/affaan-m/ECC/blob/main/agents/architect.md). Copyright (c) 2026 Affaan Mustafa. The [MIT license terms](LICENSE) apply to this material. [Upstream license](https://github.com/affaan-m/ECC/blob/main/LICENSE).
+
 ### Agency Agents role sources
 
 The roles below draw on [Agency Agents](https://github.com/msitarzewski/agency-agents) and were rewritten for agentkit's role scopes, verification, and host workflow. Copyright (c) 2025 AgentLand Contributors. [Upstream MIT license](https://github.com/msitarzewski/agency-agents/blob/main/LICENSE).
