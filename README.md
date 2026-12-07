@@ -1,7 +1,5 @@
-# agentkit
-
 <p align="center">
-  <img src="assets/agentkit-icon.png" alt="agentkit cat" width="96" height="96">
+  <img src="assets/agentkit-wordmark.png" alt="Agentkit" width="680">
 </p>
 
 <p align="center">
@@ -12,6 +10,8 @@
 </p>
 
 agentkit installs a shared team of agents for Claude Code and Codex.
+
+![Agentkit installer demo showing the searchable agent picker and install progress](assets/terminal-install.gif)
 
 - **Manage token budgets:** Set a model and reasoning effort for each agent. Use a lighter model or lower effort on routine work to manage its token budget.
 - **Use both model providers:** Run OpenAI models in Claude Code and Claude models in Codex through the other CLI installed on your PATH and signed in. See the [model guide](docs/models.md) for relay behavior, provider usage, tools, context, and sandbox details.
@@ -40,6 +40,18 @@ claude --agent researcher "Explain this project. Cite files. Do not edit."
 ```
 
 The CLI must be installed and signed in. See the [model guide](docs/models.md) to set a model and effort for an agent.
+
+## Common commands
+
+| What you want to do | Command |
+|---|---|
+| Update agentkit and its managed files | `agentkit update` |
+| List the models and reasoning effort assigned to your Codex agents | `agentkit models --target codex --yes` |
+| Browse available models without saving changes | `agentkit models --target codex --agent backend --dry-run` |
+| Change the model for the Codex `backend` agent | `agentkit models --target codex --agent backend` |
+| Check your installation | `agentkit doctor` |
+
+For either model picker command, answer `y` to see the available models. Confirm the final settings to save when running without `--dry-run`. Use `--target claude` for Claude Code agents.
 
 ## Guides
 
