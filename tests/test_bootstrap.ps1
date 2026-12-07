@@ -131,6 +131,16 @@ try {
         Assert-That ($backups.Count -eq 1) 'foreign launcher backup missing'
         Assert-That ([IO.File]::ReadAllText($backups[0].FullName) -eq 'foreign launcher') 'backup did not preserve original bytes'
     }
+    Check-Case 'declined foreign launcher is reported as skipped with owned entry guidance' {
+        [IO.File]::WriteAllText($taskLauncher, 'user-owned launcher')
+        Invoke-Bootstrap -arguments @('--target','codex','--skip','gstack','--skip','karpathy')
+        Assert-That ($taskExit -eq 0) $taskOutput
+        Assert-That ([IO.File]::ReadAllText($taskLauncher) -eq 'user-owned launcher') 'declined launcher was changed'
+        Assert-That ($taskOutput -match '(?is)launcher.*skipped') 'decline did not report skipped launcher step'
+        Assert-That ($taskOutput -match 'doctor') 'decline did not explain how to check the setup'
+        Assert-That ($taskOutput -match [regex]::Escape($taskInstall)) 'decline did not identify the owned direct entry'
+        Assert-That ($taskOutput -notmatch '(?is)Setting up launcher.*complete') 'declined launcher was marked complete'
+    }
     Check-Case 'default-clone purge removes owned launcher and clone through launcher invocation' {
         $purgeHome = Join-Path $taskScratch 'owned purge home'
         [IO.Directory]::CreateDirectory($purgeHome) | Out-Null

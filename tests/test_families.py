@@ -134,6 +134,91 @@ class FamilyCatalogTests(unittest.TestCase):
                                           keys.__next__, families=families)
                 self.assertEqual(result.active, expected)
 
+    def test_search_and_select_all_only_toggle_filtered_optional_families(self):
+        names = ('backend', 'database', 'required', 'design', 'design-ux-research',
+                 'design-ux-architecture', 'marketing', 'marketing-email')
+        families = {
+            'design': ('design-ux-research', 'design-ux-architecture'),
+            'marketing': ('marketing-email',),
+        }
+        rules = (['required'], {'backend': ['database']})
+        original = selection.resolve(names, (), rules)
+        stream = io.StringIO()
+        keys = iter(['d', 'e', 's', 'i', 'g', 'n', 'select-all', 'enter'])
+
+        result = selection.choose('codex', names, original, rules, ui.Terminal(stream),
+                                  keys.__next__, families=families)
+
+        self.assertNotIn('design', result.active)
+        self.assertNotIn('design-ux-research', result.active)
+        self.assertNotIn('design-ux-architecture', result.active)
+        self.assertTrue({'marketing', 'marketing-email', 'backend', 'database', 'required'} <= result.active)
+        rendered = stream.getvalue()
+        self.assertIn('Required agents', rendered)
+        self.assertIn('Optional agents', rendered)
+        self.assertIn('Search: design', rendered)
+        self.assertNotIn('No matching optional agents', rendered)
+
+    def test_select_all_full_catalog_clears_every_optional_agent_but_required_closure(self):
+        available = tuple(sorted(path.stem for path in AGENTS.glob('*.md')))
+        rules = selection.load_rules(ROOT)
+        families = selection.load_families(ROOT, rules)
+        initial = selection.resolve(available, (), rules)
+        keys = iter(['select-all', 'enter'])
+
+        result = selection.choose('codex', available, initial, rules, ui.Terminal(io.StringIO()),
+                                  keys.__next__, families=families)
+
+        required_closure = selection.resolve(available, set(available) - set(rules[0]), rules)
+        self.assertEqual(result.active, required_closure.active)
+
+    def test_install_banner_and_stages_adapt_to_terminal_width(self):
+        wide_stream = io.StringIO()
+        wide = ui.Terminal(wide_stream)
+        wide.color = True
+        wide.columns = 100
+        wide.install_banner('1.2.3', lambda line: wide_stream.write(line + '\n'))
+        wide.install_stage('Installing agents', 'active', lambda line: wide_stream.write(line + '\n'))
+        wide.install_stage('Installing agents', 'done', lambda line: wide_stream.write(line + '\n'))
+        wide.install_stage('Optional integrations', 'preview', lambda line: wide_stream.write(line + '\n'))
+        wide.install_stage('Installing agents', 'failed', lambda line: wide_stream.write(line + '\n'))
+        wide_output = wide_stream.getvalue()
+        self.assertIn('████', wide_output)
+        self.assertIn('\x1b[36m◆\x1b[0m', wide_output)
+        self.assertIn('\x1b[32m◇\x1b[0m', wide_output)
+        self.assertIn('previewed', wide_output)
+        self.assertIn('failed', wide_output)
+
+        narrow_stream = io.StringIO()
+        narrow = ui.Terminal(narrow_stream)
+        narrow.color = True
+        narrow.columns = 48
+        narrow.install_banner('1.2.3', lambda line: narrow_stream.write(line + '\n'))
+        self.assertIn('AGENTKIT', narrow_stream.getvalue())
+        self.assertNotIn('████', narrow_stream.getvalue())
+
+        class AsciiStream:
+            encoding = 'ascii'
+
+            def __init__(self):
+                self.lines = []
+
+            def isatty(self):
+                return False
+
+            def write(self, line):
+                self.lines.append(line)
+
+            def flush(self):
+                pass
+
+        ascii_stream = AsciiStream()
+        ascii_terminal = ui.Terminal(ascii_stream)
+        ascii_terminal.color = True
+        ascii_terminal.install_stage('Install failed', 'failed', lambda line: ascii_stream.write(line + '\n'))
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', ''.join(ascii_stream.lines))
+        self.assertIn('!  Install failed failed', plain)
+
     def test_saved_child_exclusions_survive_update_and_legacy_parent_exclusion(self):
         families = {'tester': ('test-api', 'test-e2e')}
         saved_manifest = {

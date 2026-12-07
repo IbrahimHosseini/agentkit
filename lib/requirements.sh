@@ -36,7 +36,7 @@ req_ui() {
     fi
     if [[ "$columns" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$columns" -lt 38 ]; then REQ_TABLE=2; fi
   fi
-  if [ "$REQ_TABLE" != 0 ] && [ -z "${NO_COLOR:-}" ] && [ "${QUIET:-0}" != 1 ]; then
+  if [ "$REQ_TABLE" != 0 ] && [ "${NO_COLOR+x}" != x ] && [ "${QUIET:-0}" != 1 ]; then
     REQ_G=$'\033[32m'; REQ_R=$'\033[31m'; REQ_Z=$'\033[0m'
     case "${TERM:-}:${COLORTERM:-}" in
       *256color*:* | *:truecolor | *:24bit)
