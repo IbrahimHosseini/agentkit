@@ -89,6 +89,20 @@ class Lifecycle:
         if not self.args.quiet:
             print(text, flush=True)
 
+    @contextlib.contextmanager
+    def install_stage(self, label, *, enabled=True, preview=False):
+        if not (enabled and self.terminal.color):
+            yield
+            return
+        self.terminal.install_stage(label, 'active', self.say)
+        try:
+            yield
+        except (Exception, KeyboardInterrupt):
+            self.terminal.install_stage(label, 'failed', self.say)
+            raise
+        else:
+            self.terminal.install_stage(label, 'preview' if preview else 'done', self.say)
+
     def detail(self, text: str) -> None:
         if self.args.command != 'update' or self.args.dry_run:
             self.say(text)
@@ -213,12 +227,12 @@ class Lifecycle:
         detected = set(selected)
 
         def rows():
-            return [ui.ChoiceRow(target.capitalize(), 'x' if target in selected else ' ',
+            return [ui.ChoiceRow(target, target.capitalize(), 'x' if target in selected else ' ',
                                  'detected' if target in detected else 'CLI setup required', target)
                     for target in options]
 
-        def toggle(index):
-            selected.symmetric_difference_update((options[index],))
+        def toggle(target):
+            selected.symmetric_difference_update((target,))
 
         with desktop.menu_keys(stream) as read_key:
             if not self.terminal.checklist('Providers', read_key, rows, toggle,
@@ -1000,35 +1014,51 @@ class Lifecycle:
             self.say('agentkit install | update | models | doctor | uninstall | version | help')
             parser().print_help()
         elif cmd == 'install':
-            self.say(self.terminal.paint('agentkit ' + self.version, '1;36'))
-            if self.terminal.color:
-                self.say(self.terminal.paint('( o.o )', '36'))
-            self.requirements()
-            self.select_roles()
-            model_batch = models.configure(self, installing=True)
-            self.desktop_installations()
+            from_bootstrap = os.environ.get('AGENTKIT_BOOTSTRAP_ACTIVE') == '1'
+            if from_bootstrap and self.terminal.color:
+                self.say('agentkit ' + self.version)
+            else:
+                self.terminal.install_banner(self.version, self.say)
+            with self.install_stage('Check providers and prerequisites'):
+                self.requirements()
+            with self.install_stage('Choose agents'):
+                self.select_roles()
+            with self.install_stage('Review model settings'):
+                model_batch = models.configure(self, installing=True)
+            with self.install_stage('Review desktop applications', preview=self.args.dry_run):
+                self.desktop_installations()
             model_targets = {target for target, _ in model_batch[2]} if model_batch else set()
             if self.args.dry_run:
                 self.say('(dry run: nothing is written)')
-            self.total_steps = sum(1 + int('claude-md' not in self.args.skip) + int(target == 'codex' or 'hooks' not in self.args.skip) for target in self.targets())
+            if not self.terminal.color:
+                self.total_steps = sum(1 + int('claude-md' not in self.args.skip) + int(target == 'codex' or 'hooks' not in self.args.skip) for target in self.targets())
             for target in self.targets():
                 self.current = target
-                self.step += 1
-                label = self.terminal.target_label(target.capitalize())
-                self.say(f'[{self.step}/{self.total_steps}] {label}: agents and skills')
-                self.sync('install', model_batch if target in model_targets else None)
+                if self.total_steps:
+                    self.step += 1
+                    self.say(f'[{self.step}/{self.total_steps}] {target.capitalize()}: agents and skills')
+                with self.install_stage(f'Sync {target.capitalize()} agents and skills', preview=self.args.dry_run):
+                    self.sync('install', model_batch if target in model_targets else None)
                 if target == 'claude':
-                    self.posix_integration('install')
+                    with self.install_stage('Set up Claude hooks', enabled='hooks' not in self.args.skip and not platforms.is_windows(),
+                                            preview=self.args.dry_run):
+                        self.posix_integration('install')
+            review_extras = not platforms.is_windows() and (
+                'gstack' not in self.args.skip or ('claude' in self.targets() and 'karpathy' not in self.args.skip))
             try:
-                self.posix_integration('extras')
+                with self.install_stage('Review optional integrations', enabled=review_extras, preview=self.args.dry_run):
+                    self.posix_integration('extras')
             except ValueError:
                 self.say('Installation incomplete. Completed core files remain installed; review the failed integration above and rerun after fixing it.')
                 raise
             rows = sorted(self.rows, key=lambda row: row[0]) if self.terminal.rich else self.rows
             self.terminal.table(('TARGET', 'ITEM', 'STATUS'), rows, self.say,
                                 target_column=0, status_column=2, group_by=0)
-            if os.environ.get('AGENTKIT_BOOTSTRAP_ACTIVE') != '1':
-                self.say(self.terminal.status('Done. Run agentkit doctor to check the setup.', 'ok'))
+            if not from_bootstrap:
+                if self.args.dry_run and self.terminal.color:
+                    self.say('Dry run complete.')
+                else:
+                    self.say(self.terminal.status('Done. Run agentkit doctor to check the setup.', 'ok'))
         elif cmd == 'update':
             if not (self.root / '.git').exists():
                 raise ValueError(str(self.root) + ' is not a git clone, cannot update')

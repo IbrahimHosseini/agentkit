@@ -453,6 +453,23 @@ t_install_launcher_path_bash() {
   assert_eq "$(cat "$HOME/.profile")" '# Existing Bash settings' "lower-priority login profile"
 }
 
+t_install_foreign_launcher_declined_reports_skip() {
+  setup_home
+  mk_codex
+  export SHELL=/bin/bash
+  mkdir -p "$HOME/.local/bin"
+  printf '%s\n' '# user-owned launcher' > "$HOME/.local/bin/agentkit"
+  cp "$HOME/.local/bin/agentkit" "$T/launcher.before"
+
+  run bash "$AKH/install.sh" --target codex --skip gstack --skip karpathy --skip hooks
+  assert_rc 0 "install with a foreign launcher and no confirmation"
+  assert_same "$HOME/.local/bin/agentkit" "$T/launcher.before"
+  assert_contains 'Setting up launcher: skipped'
+  assert_contains 'agentkit doctor'
+  assert_contains "$HOME/.local/bin/agentkit"
+  assert_not_contains 'Setting up launcher: complete'
+}
+
 t_install_foreign_files() {
   setup_home
   mkdir -p "$CLAUDE/agents" "$CLAUDE/skills/write-swift"
@@ -1546,7 +1563,9 @@ t_output_terminal_color_and_no_color() {
   run_pty env TERM=xterm-256color COLUMNS=100 "$AK" install --target both --yes --skip gstack --skip karpathy
   assert_rc 0 "install on a terminal"
   has_esc "$OUT" || fail "no color on a terminal"
-  assert_contains "( o.o )" "cat logo on a terminal"
+  assert_contains "████" "large AGENTKIT wordmark on a wide terminal"
+  assert_contains $'\033[36m◆\033[0m' "cyan active install stage"
+  assert_contains $'\033[32m◇\033[0m' "green completed install stage"
   assert_contains "Requirements:"
   assert_contains "Tool     | Status"
   assert_contains "$claude_color"
@@ -1556,7 +1575,12 @@ t_output_terminal_color_and_no_color() {
   assert_rc 0 "install on a terminal with NO_COLOR"
   has_esc "$OUT" && fail "NO_COLOR ignored on a terminal"
   assert_contains "Requirements:"
-  assert_not_contains "( o.o )"
+  assert_not_contains "████"
+  run_pty env TERM=xterm-256color COLUMNS=48 "$AK" install --target both --yes --skip gstack --skip karpathy
+  assert_rc 0 "install on a narrow terminal"
+  has_esc "$OUT" || fail "no color on a narrow terminal"
+  assert_contains "AGENTKIT" "compact fallback wordmark on a narrow terminal"
+  assert_not_contains "████"
   run_pty env TERM=xterm-256color NO_COLOR=1 COLUMNS=100 "$AK" doctor --target both
   assert_rc 0 "doctor on a terminal with NO_COLOR"
   has_esc "$OUT" && fail "NO_COLOR ignored by doctor on a terminal"
@@ -2850,6 +2874,7 @@ t_install_yes
 t_install_idempotent
 t_install_launcher_path_zsh
 t_install_launcher_path_bash
+t_install_foreign_launcher_declined_reports_skip
 t_install_foreign_files
 t_update_merge
 t_update_not_fast_forward

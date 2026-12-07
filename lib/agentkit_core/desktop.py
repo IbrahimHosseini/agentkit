@@ -256,7 +256,8 @@ def menu_keys(stream):
 
 def _menu_key(char):
     return {' ': 'toggle', '\r': 'enter', '\n': 'enter', '\x1b': 'cancel',
-            '\x04': 'eof', '\x1a': 'eof', '': 'eof'}.get(char, '')
+            '\x04': 'eof', '\x1a': 'eof', '': 'eof', '\x01': 'select-all',
+            '\x08': 'backspace', '\x7f': 'backspace'}.get(char, char if char.isascii() and char.isprintable() else '')
 
 
 def discover(home: Optional[Path] = None) -> Dict[str, App]:

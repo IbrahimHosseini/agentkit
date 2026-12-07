@@ -168,13 +168,14 @@ def choose(target: str, available: Tuple[str, ...], choice: Selection, rules,
                 if parent in names}
     specialists = {child for children in families.values() for child in children}
     options = [role for role in available if role not in specialists]
+    required = set(rules[0])
+    members = {role: families.get(role, set()) | {role} for role in options}
 
     def rows():
         for role in options:
             children = families.get(role, set())
-            members = children | {role}
-            active = members & choice.active
-            mark = 'x' if active == members else '-' if active else ' '
+            active = members[role] & choice.active
+            mark = 'x' if active == members[role] else '-' if active else ' '
             details = []
             if children:
                 details.append(f'{len(children)} agents')
@@ -182,20 +183,26 @@ def choose(target: str, available: Tuple[str, ...], choice: Selection, rules,
                 details.append('partially selected')
             if role in choice.locks:
                 details.append('locked: ' + choice.locks[role])
-            yield ChoiceRow(role, mark, ' · '.join(details), target)
+            yield ChoiceRow(role, role, mark, ' · '.join(details), required=role in required)
 
-    def toggle(index):
+    def toggle_all(roles):
         nonlocal choice
-        role = options[index]
-        children = families.get(role, set())
-        if role in choice.locks and not children:
-            return f'{role} is locked ({choice.locks[role]}).'
-        members = children if role in choice.locks else children | {role}
-        excluded = choice.excluded | members if members <= choice.active else choice.excluded - members
+        candidates = set().union(*(members[role] for role in roles))
+        toggleable = candidates - choice.locks.keys()
+        if toggleable <= choice.active:
+            # A role can become optional when its dependents are cleared in the same action.
+            cleared = resolve(available, choice.excluded | candidates, rules)
+            excluded = choice.excluded | (candidates - cleared.locks.keys())
+        else:
+            excluded = choice.excluded - toggleable
         choice = resolve(available, excluded, rules)
-        return ''
+
+    def toggle(role):
+        if not (members[role] - choice.locks.keys()):
+            return f'{role} is locked ({choice.locks[role]}).'
+        toggle_all([role])
 
     if not terminal.checklist('Agents — ' + target.capitalize(), read_key,
-                              lambda: list(rows()), toggle):
+                              lambda: list(rows()), toggle, toggle_all=toggle_all):
         raise ValueError('agent selection cancelled')
     return choice

@@ -27,11 +27,11 @@ class DesktopTests(unittest.TestCase):
 
     def test_windows_checklist_reads_arrow_and_confirmation_keys(self):
         msvcrt = mock.Mock()
-        msvcrt.getwch.side_effect = ['\xe0', 'H', '\x00', 'P', ' ', '\r', '\x1b', '\x1a']
+        msvcrt.getwch.side_effect = ['\xe0', 'H', '\x00', 'P', ' ', '\x01', '\r', '\x1b', '\x1a']
         with mock.patch.object(platforms, 'is_windows', return_value=True), \
              mock.patch.dict(sys.modules, {'msvcrt': msvcrt}), desktop.menu_keys(None) as read:
-            self.assertEqual([read() for _ in range(6)],
-                             ['up', 'down', 'toggle', 'enter', 'cancel', 'eof'])
+            self.assertEqual([read() for _ in range(7)],
+                             ['up', 'down', 'toggle', 'select-all', 'enter', 'cancel', 'eof'])
 
     def bundle(self, name, identity, root=None):
         bundle = (root or self.home / 'Applications') / (name + '.app')

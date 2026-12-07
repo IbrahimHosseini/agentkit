@@ -10,7 +10,103 @@ DRY=0
 YES=0
 QUIET=0
 REQ_WANT=auto
-die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+BOOT_RAIL_STAGE=""
+BOOT_RAIL_COUNT=0
+BOOT_RAIL_TTY=0
+BOOT_RAIL_COLOR=0
+BOOT_RAIL_UTF8=0
+bootstrap_ui_init() {
+  [ "$QUIET" = 1 ] && return 0
+  if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then
+    BOOT_RAIL_TTY=1
+    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *[Uu][Tt][Ff]-8* | *[Uu][Tt][Ff]8*) BOOT_RAIL_UTF8=1 ;; esac
+    [ "${NO_COLOR+x}" = "" ] && BOOT_RAIL_COLOR=1
+  fi
+  if [ "$BOOT_RAIL_TTY" = 1 ]; then
+    local columns="${COLUMNS:-}" size
+    if ! [[ "$columns" =~ ^[1-9][0-9]{0,4}$ ]]; then
+      { size="$(stty size <&3 2>/dev/null)" || size=''; } 3<&1
+      columns="${size##* }"
+    fi
+    if [ "$BOOT_RAIL_UTF8" = 1 ] && [[ "$columns" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$columns" -ge 78 ]; then
+      local row shade=0 color
+      while IFS= read -r row; do
+        case "$shade" in 0) color=250 ;; 1) color=247 ;; 2) color=245 ;; 3) color=242 ;; 4) color=240 ;; *) color=238 ;; esac
+        if [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '\033[38;5;%sm%s\033[0m\n' "$color" "$row"
+        else printf '%s\n' "$row"; fi
+        shade=$((shade + 1))
+      done <<'AGENTKIT'
+  ████      ██████  ████████  ██    ██  ████████  ██    ██  ██████  ████████
+██ ░░░██  ██ ░░░░░░ ██░░░░░░░ ████  ██░  ░████░░░ ██░ ██ ░░  ░██░░░  ░████░░░
+████████░ ██░ ████  ██████    ██░░████░   ████░   ████ ░░     ██░     ████░
+██░░░░██░ ██░  ░██░ ██░░░░░   ██░  ░██░   ████░   ██░░██      ██░     ████░
+██░   ██░  ░██████░ ████████  ██░   ██░   ████░   ██░  ░██  ██████    ████░
+ ░░    ░░    ░░░░░░  ░░░░░░░░  ░░    ░░    ░░░░    ░░    ░░  ░░░░░░    ░░░░
+AGENTKIT
+      printf '\n'
+    elif [ "$BOOT_RAIL_COLOR" = 1 ]; then
+      printf '\033[1;37mAGENTKIT\033[0m\n\n'
+    else
+      printf 'AGENTKIT\n\n'
+    fi
+  else
+    printf 'AGENTKIT\n'
+  fi
+}
+bootstrap_stage() {
+  BOOT_RAIL_STAGE="$1"
+  BOOT_RAIL_COUNT=$((BOOT_RAIL_COUNT + 1))
+  [ "$QUIET" = 1 ] && return 0
+  if [ "$BOOT_RAIL_TTY" = 1 ]; then
+    if [ "$BOOT_RAIL_COUNT" -gt 1 ]; then
+      if [ "$BOOT_RAIL_COLOR" = 1 ] && [ "$BOOT_RAIL_UTF8" = 1 ]; then printf '  \033[90m│\033[0m\n'
+      elif [ "$BOOT_RAIL_UTF8" = 1 ]; then printf '  │\n'
+      else printf '  |\n'; fi
+    fi
+    if [ "$BOOT_RAIL_UTF8" = 1 ] && [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '  \033[36m◆\033[0m %s\n' "$BOOT_RAIL_STAGE"
+    elif [ "$BOOT_RAIL_UTF8" = 1 ]; then printf '  ◆ %s\n' "$BOOT_RAIL_STAGE"
+    elif [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '  \033[36m*\033[0m %s\n' "$BOOT_RAIL_STAGE"
+    else printf '  * %s\n' "$BOOT_RAIL_STAGE"; fi
+  else
+    printf '%s ...\n' "$BOOT_RAIL_STAGE"
+  fi
+}
+bootstrap_stage_done() {
+  [ "$QUIET" = 1 ] && return 0
+  if [ "$DRY" = 1 ] && [ "$BOOT_RAIL_STAGE" != "Checking prerequisites" ]; then
+    printf '  %s: not changed (dry-run)\n' "$BOOT_RAIL_STAGE"
+    BOOT_RAIL_STAGE=""
+    return 0
+  fi
+  if [ "$BOOT_RAIL_TTY" = 1 ]; then
+    if [ "$BOOT_RAIL_UTF8" = 1 ] && [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '  \033[32m◇\033[0m %s complete\n' "$BOOT_RAIL_STAGE"
+    elif [ "$BOOT_RAIL_UTF8" = 1 ]; then printf '  ◇ %s complete\n' "$BOOT_RAIL_STAGE"
+    elif [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '  \033[32m+\033[0m %s complete\n' "$BOOT_RAIL_STAGE"
+    else printf '  + %s complete\n' "$BOOT_RAIL_STAGE"; fi
+  else
+    printf '%s: complete\n' "$BOOT_RAIL_STAGE"
+  fi
+  BOOT_RAIL_STAGE=""
+}
+bootstrap_stage_fail() {
+  [ -n "$BOOT_RAIL_STAGE" ] || return 0
+  [ "$QUIET" = 1 ] || {
+    if [ "$BOOT_RAIL_TTY" = 1 ] && [ "$BOOT_RAIL_COLOR" = 1 ] && [ "$BOOT_RAIL_UTF8" = 1 ]; then printf '  \033[31m×\033[0m %s failed\n' "${BOOT_RAIL_STAGE:-installation}"
+    elif [ "$BOOT_RAIL_UTF8" = 1 ]; then printf '  × %s failed\n' "${BOOT_RAIL_STAGE:-installation}"
+    elif [ "$BOOT_RAIL_TTY" = 1 ] && [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '  \033[31mx\033[0m %s failed\n' "${BOOT_RAIL_STAGE:-installation}"
+    else printf '  x %s failed\n' "${BOOT_RAIL_STAGE:-installation}"; fi
+  }
+  BOOT_RAIL_STAGE=""
+}
+bootstrap_stage_skip() {
+  [ -n "$BOOT_RAIL_STAGE" ] || return 0
+  if [ "$QUIET" != 1 ]; then
+    if [ "$BOOT_RAIL_TTY" = 1 ] && [ "$BOOT_RAIL_COLOR" = 1 ]; then printf '  \033[33m!\033[0m %s: skipped\n' "$BOOT_RAIL_STAGE"
+    else printf '  ! %s: skipped\n' "$BOOT_RAIL_STAGE"; fi
+  fi
+  BOOT_RAIL_STAGE=""
+}
+die() { bootstrap_stage_fail; printf 'error: %s\n' "$*" >&2; exit 1; }
 # -q is spelled --quiet for the agentkit CLI. --target is read here only to know which CLIs to require.
 args=()
 want_next=0
@@ -58,7 +154,7 @@ req_ui() {
     fi
     if [[ "$columns" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$columns" -lt 38 ]; then REQ_TABLE=2; fi
   fi
-  if [ "$REQ_TABLE" != 0 ] && [ -z "${NO_COLOR:-}" ] && [ "${QUIET:-0}" != 1 ]; then
+  if [ "$REQ_TABLE" != 0 ] && [ "${NO_COLOR+x}" != x ] && [ "${QUIET:-0}" != 1 ]; then
     REQ_G=$'\033[32m'; REQ_R=$'\033[31m'; REQ_Z=$'\033[0m'
     case "${TERM:-}:${COLORTERM:-}" in
       *256color*:* | *:truecolor | *:24bit)
@@ -402,9 +498,12 @@ check_requirements() {
 # With curl | bash, stdin carries this script. Parse the entire installation
 # before starting any child that might read stdin and consume the remaining steps.
 {
+bootstrap_ui_init
+bootstrap_stage "Checking prerequisites"
 # Check git, python3 and an agent CLI before cloning (the clone needs git).
 export DRY YES QUIET REQ_WANT
 REQ_BOOTSTRAP=1 check_requirements install || die "bootstrap requirements are not met"
+bootstrap_stage_done
 # Desktop detection and target CLI installation run once in the Python core.
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac
 export PATH
@@ -414,6 +513,7 @@ cleanup() { [ -n "$tmp_clone" ] && [ -d "$tmp_clone" ] && rm -rf "${tmp_clone:?}
 trap cleanup EXIT
 
 # Run from a checkout? Use it as AGENTKIT_HOME.
+bootstrap_stage "Preparing checkout"
 here=""
 if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -432,6 +532,7 @@ else
   elif [ "$DRY" = 1 ]; then
     echo "[dry-run] git clone $REPO $AGENTKIT_HOME"
     echo "[dry-run] Would then check target CLIs, offer optional desktop installation and install agentkit. No download or files written."
+    bootstrap_stage_done
     exit 0
   else
     mkdir -p "$(dirname "$AGENTKIT_HOME")" || die "cannot create $(dirname "$AGENTKIT_HOME")"
@@ -443,12 +544,16 @@ else
 fi
 [ -x "$AGENTKIT_HOME/bin/agentkit" ] || die "$AGENTKIT_HOME/bin/agentkit not found"
 export AGENTKIT_HOME
+bootstrap_stage_done
 
 # Complete requirements and the selected installation before adding a launcher.
 # A missing target CLI must not leave a new launcher claiming a usable install.
-AGENTKIT_BOOTSTRAP_ACTIVE=1 "$AGENTKIT_HOME/bin/agentkit" install "$@" || exit $?
+bootstrap_stage "Installing selected agents"
+AGENTKIT_BOOTSTRAP_ACTIVE=1 "$AGENTKIT_HOME/bin/agentkit" install "$@" || { rc=$?; bootstrap_stage_fail; exit "$rc"; }
+bootstrap_stage_done
 
 # Link the CLI into ~/.local/bin. Ask before replacing anything that is not already our link.
+bootstrap_stage "Setting up launcher"
 confirm() { [ "$YES" = 1 ] || req_ask "$1"; }
 link="$HOME/.local/bin/agentkit"
 want="${real_home:-$AGENTKIT_HOME}/bin/agentkit"
@@ -467,7 +572,8 @@ elif [ -e "$link" ] || [ -L "$link" ]; then
     ln -sf "$want" "$link" || die "launcher creation failed: $link; check permissions and retry"
     [ "$QUIET" = 1 ] || echo "Linked $link"
   else
-    echo "warning: left $link as it is (it is $what). The CLI is at $want" >&2
+    bootstrap_stage_skip
+    printf 'warning: left %s as it is (it is %s).\nInstalled entry path: %q\nThe agentkit doctor subcommand remains available through this entry if needed.\n' "$link" "$what" "$want" >&2
     exit 0
   fi
 elif [ "$DRY" = 1 ]; then
@@ -539,5 +645,6 @@ if setup_launcher_path; then
 elif [ "$DRY" = 0 ]; then
   printf 'The launcher is available at "%s". Run it with doctor to check the setup.\n' "$link" >&2
 fi
+bootstrap_stage_done
 exit 0
 }

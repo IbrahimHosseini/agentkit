@@ -14,14 +14,24 @@ STATUS_COLORS = {'ok': '32', 'fail': '31', 'failed': '31', 'warn': '33',
                  'kept': '33', 'skipped': '33', 'unsupported': '33',
                  'added': '32', 'updated': '32', 'installed': '32', 'removed': '32',
                  'replaced': '32', 'unchanged': '2'}
+WORDMARK = (
+    '  ████      ██████  ████████  ██    ██  ████████  ██    ██  ██████  ████████',
+    '██ ░░░██  ██ ░░░░░░ ██░░░░░░░ ████  ██░  ░████░░░ ██░ ██ ░░  ░██░░░  ░████░░░',
+    '████████░ ██░ ████  ██████    ██░░████░   ████░   ████ ░░     ██░     ████░',
+    '██░░░░██░ ██░  ░██░ ██░░░░░   ██░  ░██░   ████░   ██░░██      ██░     ████░',
+    '██░   ██░  ░██████░ ████████  ██░   ██░   ████░   ██░  ░██  ██████    ████░',
+    ' ░░    ░░    ░░░░░░  ░░░░░░░░  ░░    ░░    ░░░░    ░░    ░░  ░░░░░░    ░░░░',
+)
 
 
 @dataclass(frozen=True)
 class ChoiceRow:
+    key: str
     label: str
     mark: str
     detail: str = ''
     target: str = ''
+    required: bool = False
 
 
 def _windows_vt(stream):
@@ -119,40 +129,97 @@ class Terminal:
     def status(self, text, status):
         return self.paint(text, STATUS_COLORS.get(status))
 
-    def checklist(self, title, read_key, rows, toggle, validate=lambda: ''):
+    def install_banner(self, version, say):
+        if self.color:
+            if self.columns > max(map(_width, WORDMARK)) and self._encodable('█░') == '█░':
+                colors = (('38;5;250', '38;5;247', '38;5;245', '38;5;242', '38;5;240', '38;5;238')
+                          if self.extended else ('37', '37', '37', '90', '90', '90'))
+                for row, color in zip(WORDMARK, colors):
+                    say(self.paint(row, color))
+            else:
+                say(self.paint('AGENTKIT', '1;37'))
+        say('agentkit ' + version)
+
+    def install_stage(self, label, status, say):
+        marker, ascii_marker, color, suffix = {
+            'active': ('◆', '>', '36', ''),
+            'done': ('◇', '+', '32', ' complete'),
+            'preview': ('◇', '-', '2', ' previewed'),
+            'failed': ('×', '!', '31', ' failed'),
+        }[status]
+        if status == 'active':
+            say(self.paint('│' if self.box else '|', '2'))
+        if self._encodable(marker) != marker:
+            marker = ascii_marker
+        lines = _wrap(self._text(label + suffix), max(1, self.columns - 4))
+        say(self.paint(marker, color) + '  ' + self.paint(lines[0], '1'))
+        for line in lines[1:]:
+            say(self.paint('│' if self.box else '|', '2') + '  ' + line)
+
+    def checklist(self, title, read_key, rows, toggle, validate=lambda: '', *, toggle_all=None):
         """Show a live view of choices. Return False when the user cancels."""
-        active = 0
+        active = None
         height = 0
+        search = ''
         try:
             height_available = os.get_terminal_size(self.stream.fileno()).lines or 21
-            page_size = max(1, height_available - 5)
         except (OSError, AttributeError, ValueError):
-            page_size = 16
-        controls = '↑/↓ Move · Space Toggle · Enter Confirm · Esc Cancel'
-        if self._encodable(controls) != controls:
-            controls = 'Up/Down Move | Space Toggle | Enter Confirm | Esc Cancel'
+            height_available = 21
+        graphical = self.color and self._encodable('│◆›●○◐─↑↓') == '│◆›●○◐─↑↓'
+        rail = self.paint('│  ', '2') if graphical else ''
+        controls = ['↑/↓ Move' if graphical else 'Up/Down Move', 'Space Toggle']
+        if toggle_all is not None:
+            controls.append('Ctrl+A Toggle All')
+        controls.extend(('Enter Confirm', 'Esc Cancel'))
+        controls = (' · ' if graphical else ' | ').join(controls)
+        width = max(1, self.columns - (4 if graphical else 1))
+
+        def display_row(choice, selected):
+            pointer = self.paint('›' if graphical else '>', '36') if selected else ' '
+            if graphical:
+                mark, color = {'x': ('●', '32'), '-': ('◐', '33'), ' ': ('○', '2')}[choice.mark]
+                mark = self.paint(mark, color)
+                label_width = width - 4
+            else:
+                mark = f'[{choice.mark}]'
+                label_width = width - 6
+            label = self._text(choice.label)
+            detail = self._text(choice.detail)
+            label = _wrap(label, max(1, label_width))[0]
+            available = label_width - _width(label) - 2
+            detail = '  ' + self.paint(_wrap(detail, available)[0], '2') if detail and available > 0 else ''
+            styled = self.paint(label, '1') if selected else self.target_label(label, choice.target) if choice.target else label
+            return rail + f'{pointer} {mark} ' + styled + detail
+
         notice = ''
         while True:
-            choices = rows()
-            page = min(page_size, len(choices))
-            start = max(0, min(active - page // 2, len(choices) - page))
-            lines = [self.paint(_wrap(self._text(title), self.columns - 1)[0], '1'),
-                     _wrap(controls, self.columns - 1)[0]]
-            for index in range(start, start + page):
-                choice = choices[index]
-                pointer = '>' if index == active else ' '
-                state = {'x': '32', '-': '33', ' ': '2'}[choice.mark]
-                prefix = f'{pointer} [{choice.mark}] '
-                text = self._text(choice.label + ('  ' + choice.detail if choice.detail else ''))
-                text = _wrap(text, max(1, self.columns - len(prefix) - 1))[0]
-                if index == active:
-                    lines.append(self.paint(prefix + text, '1;7'))
-                else:
-                    lines.append(self.paint(prefix, state) + self.target_label(text, choice.target))
-            if page < len(choices):
-                lines.append(f'{start + 1}-{start + page} of {len(choices)}')
+            all_choices = rows()
+            required = [row for row in all_choices if row.required]
+            choices = [row for row in all_choices if not row.required and search in row.label.lower()]
+            keys = [row.key for row in choices]
+            if active not in keys:
+                active = keys[0] if keys else None
+            index = keys.index(active) if keys else 0
+            heading = self.paint('◆  ', '36') if graphical else ''
+            lines = [heading + self.paint(_wrap(self._text(title), width)[0], '1')]
+            if toggle_all is not None:
+                divider = self.paint('── ', '2') if graphical else ''
+                if required:
+                    lines.append(rail + divider + self.paint('Required agents', '1'))
+                    lines.extend(display_row(row, False) for row in required)
+                lines.append(rail + divider + self.paint('Optional agents', '1'))
+                query = self._text(search)[-max(1, width - 9):]
+                lines.append(rail + 'Search: ' + self.paint(query + ('▌' if graphical and self._encodable('▌') == '▌' else '_'), '36'))
+            lines.extend(rail + self.paint(line, '2') for line in _wrap(controls, width))
+            page = min(len(choices), max(1, height_available - len(lines) - 3))
+            start = max(0, min(index - page // 2, len(choices) - page))
+            lines.extend(display_row(row, row.key == active) for row in choices[start:start + page])
+            if not choices:
+                lines.append(rail + self.paint('No matching optional agents', '2'))
+            elif page < len(choices):
+                lines.append(rail + self.paint(f'{start + 1}-{start + page} of {len(choices)}', '2'))
             if notice:
-                lines.append(self.status(_wrap(self._text(notice), self.columns - 1)[0], 'warn'))
+                lines.extend(rail + self.status(line, 'warn') for line in _wrap(self._text(notice), width))
             if self.color and height:
                 self.stream.write(f'\x1b[{height}F\x1b[J')
             for line in lines:
@@ -168,13 +235,20 @@ class Terminal:
                     if not notice:
                         return True
                     break
-                if key in ('up', 'down'):
-                    active = (active + (-1 if key == 'up' else 1)) % len(choices)
-                    notice = ''
-                    break
-                if key == 'toggle':
+                notice = ''
+                if key in ('up', 'down') and keys:
+                    active = keys[(index + (-1 if key == 'up' else 1)) % len(keys)]
+                elif key == 'toggle' and active is not None:
                     notice = toggle(active) or ''
-                    break
+                elif key == 'select-all' and toggle_all is not None and keys:
+                    toggle_all(keys)
+                elif key == 'backspace' and toggle_all is not None:
+                    search = search[:-1]
+                elif toggle_all is not None and len(key) == 1:
+                    search += key.lower()
+                else:
+                    continue
+                break
 
     def table(self, headers, rows, say=print, *, target_column=None, status_column=None, group_by=None):
         if not self.rich:
