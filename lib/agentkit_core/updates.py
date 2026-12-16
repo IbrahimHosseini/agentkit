@@ -3,6 +3,7 @@ import os
 import re
 import subprocess
 import sys
+from contextlib import nullcontext
 
 import codex
 from . import auto_update, desktop, platforms, ui, update_providers
@@ -13,6 +14,18 @@ TRACKING_MAIN = 'refs/remotes/origin/main'
 REVISION = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
 PRESELECT = {'agentkit', 'claude-cli', 'claude-desktop', 'codex-cli', 'codex-desktop', 'gstack'}
 UPDATE_ERRORS = (ValueError, OSError, EOFError, codex.Fail, subprocess.SubprocessError)
+
+
+def animation_enabled(life):
+    return life.terminal.color and not (life.args.quiet or life.args.yes)
+
+
+def progress(life, label, *, plain=False):
+    if animation_enabled(life):
+        return life.terminal.spinner(label)
+    if plain:
+        life.say(label + '...')
+    return nullcontext(life.say)
 
 
 def git(life, *args, timeout=15):
@@ -67,7 +80,8 @@ def check_origin(life, before):
 
 
 def fetch(life, before, expected=None):
-    life.say('[1/2] Downloading updates from origin/main ...')
+    if not animation_enabled(life):
+        life.say('[1/2] Downloading updates from origin/main ...')
     try:
         # Restrict the fetch to main and disable automatic tag following.
         fetched = git(life, 'fetch', '--no-tags', '--no-recurse-submodules', 'origin',
@@ -91,20 +105,29 @@ def fetch(life, before, expected=None):
 
 
 def synchronize(life):
-    life.say('[2/2] Applying agentkit ' + life.version + ' ...')
+    animated = animation_enabled(life)
+    if not animated:
+        life.say('[2/2] Applying agentkit ' + life.version + ' ...')
     for target in life.targets():
         life.current = target
         if not (life.target / 'agentkit/manifest.json').is_file():
             raise ValueError('agentkit is not installed in ' + str(life.target))
-        life.say('  Updating ' + life.terminal.target_label(target) + ' ...')
-        with life.install_stage(f'Sync {target.capitalize()} agents and skills', preview=life.args.dry_run):
-            life.sync('update')
+        # Synchronization reports changes and may prompt. It owns the terminal.
+        if animated:
+            action = 'Previewing sync for' if life.args.dry_run else 'Synchronizing'
+            label = life.terminal.target_label(target.capitalize())
+            life.say(f'  {action} {label} agents and skills...')
+        else:
+            life.say('  Updating ' + life.terminal.target_label(target) + ' ...')
+        life.sync('update')
         if target == 'claude':
             life.posix_integration('update')
-    if life.args.dry_run:
-        life.say('Dry run complete: agentkit ' + life.version)
+    if animated:
+        action, stage = ('Previewed', 'preview') if life.args.dry_run else ('Updated', 'done')
+        life.terminal.install_stage(f'{action} agentkit {life.version}', stage, life.say, suffix='')
     else:
-        life.say('Update complete: agentkit ' + life.version)
+        action = 'Dry run' if life.args.dry_run else 'Update'
+        life.say(f'{action} complete: agentkit {life.version}')
     if platforms.is_windows():
         life.say('Native Windows: gstack, karpathy plugin, Bash hooks and auto-update integrations are not installed.')
     return 0
@@ -126,15 +149,18 @@ def apply_choice(life, item, before, remote, runtime_root):
                 return 'Would fast-forward and synchronize managed files'
             synchronize(life)
             return 'Would synchronize managed files'
-        if clean_main(life) != before:
-            raise ValueError('checkout changed after the check; retry agentkit update')
-        after = fetch(life, before, remote) if item.status == 'available' else before
+        label = 'Updating agentkit' if item.status == 'available' else 'Preparing to synchronize agentkit'
+        with progress(life, label):
+            if clean_main(life) != before:
+                raise ValueError('checkout changed after the check; retry agentkit update')
+            after = fetch(life, before, remote) if item.status == 'available' else before
         if synchronize_revision(life, before, after, runtime_root):
             raise ValueError('managed-file synchronization failed; see output above')
         return 'Managed files synchronized'
     if life.args.dry_run:
         return 'Would run the selected updater'
-    ok, message = update_providers.apply(life, item)
+    with progress(life, 'Updating ' + item.label, plain=True) as say:
+        ok, message = update_providers.apply(life, item, say=say)
     if not ok:
         raise ValueError(message)
     return message
@@ -142,15 +168,14 @@ def apply_choice(life, item, before, remote, runtime_root):
 
 def interactive(life, stream, runtime_root):
     life.terminal.install_banner(life.version, life.say)
-    life.say('Checking available updates ...')
     try:
-        with life.install_stage('Check agentkit and dependencies'):
+        with progress(life, 'Checking for updates', plain=True):
             before = clean_main(life)
             own, remote = check_origin(life, before)
             life.refresh_install_path()
             providers = update_providers.probe(life)
-            if not platforms.is_windows():
-                life.say(auto_update.summary(life))
+        if not platforms.is_windows():
+            life.say(auto_update.summary(life))
     except UPDATE_ERRORS as error:
         show_summary(life, [('Update checks', 'failed', str(error))])
         return 1
@@ -211,12 +236,21 @@ def interactive(life, stream, runtime_root):
                 continue
             results[item.key] = ('failed', 'Interrupted')
             try:
-                with life.install_stage('Update ' + item.label, preview=life.args.dry_run):
-                    message = apply_choice(life, item, before, remote, runtime_root)
+                message = apply_choice(life, item, before, remote, runtime_root)
             except UPDATE_ERRORS as error:
                 results[item.key] = ('failed', str(error))
+                result, stage = item.label + ' update failed', 'failed'
             else:
                 results[item.key] = ('previewed' if life.args.dry_run else 'updated', message)
+                if item.key == 'agentkit' and (not life.args.dry_run or item.status == 'current'):
+                    # The synchronization already reported its own completion.
+                    continue
+                result, stage = (('Previewed ' + item.label, 'preview') if life.args.dry_run
+                                 else ('Updated ' + item.label, 'done'))
+            if animation_enabled(life):
+                life.terminal.install_stage(result, stage, life.say, suffix='')
+            else:
+                life.say(result)
     finally:
         show_summary(life, [(item.label, *results.get(item.key, ('skipped', 'Action did not run')))
                             for item in items if item.key in chosen])
@@ -246,5 +280,7 @@ def run(life, runtime_root):
     if args.dry_run:
         life.say('[dry-run] fetch only origin/main (no tags), then fast-forward main')
         return synchronize(life)
-    before = clean_main(life)
-    return synchronize_revision(life, before, fetch(life, before), runtime_root)
+    with progress(life, 'Updating agentkit'):
+        before = clean_main(life)
+        after = fetch(life, before)
+    return synchronize_revision(life, before, after, runtime_root)

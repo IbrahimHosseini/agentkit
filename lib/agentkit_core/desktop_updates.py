@@ -118,7 +118,7 @@ def _compatible(bundle):
     _command('/usr/bin/lipo', str(bundle / 'Contents/MacOS' / name), '-verify_arch', arch)
 
 
-def apply(target, app, latest):
+def apply(target, app, latest, *, say=print):
     path = Path(app.path)
     try:
         if desktop.support(target):
@@ -130,7 +130,7 @@ def apply(target, app, latest):
         _verify(target, path, before)
         with tempfile.TemporaryDirectory(prefix='agentkit-image-') as tmp:
             image, mount = Path(tmp) / 'update.dmg', Path(tmp) / 'mounted'
-            desktop.download(DMG[target], image, print)
+            desktop.download(DMG[target], image, say)
             mount.mkdir()
             _command('/usr/bin/hdiutil', 'attach', '-readonly', '-nobrowse', '-noautoopen',
                      '-mountpoint', str(mount), str(image))

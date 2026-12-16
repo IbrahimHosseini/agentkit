@@ -356,7 +356,7 @@ def probe(life) -> List[Item]:
         return [job.result() for job in checks + jobs]
 
 
-def _apply(life, item: Item) -> Tuple[bool, str]:
+def _apply(life, item: Item, *, say=print) -> Tuple[bool, str]:
     if item.status != 'available' or not item.source or life.args.project:
         return False, 'No verified automatic update is available'
     if item.key == 'gstack':
@@ -365,7 +365,7 @@ def _apply(life, item: Item) -> Tuple[bool, str]:
         app = desktop.discover(life.home).get(item.target)
         if not app or app.path != item.source:
             return False, 'Desktop installation changed'
-        return desktop_updates.apply(item.target, app, item.latest)
+        return desktop_updates.apply(item.target, app, item.latest, say=say)
     _, name = TOOLS[item.key]
     path = platforms.find_command(name)
     if not path or _source(life, name, Path(path).resolve()) != item.source or _version(name) != item.current:
@@ -388,8 +388,8 @@ def _apply(life, item: Item) -> Tuple[bool, str]:
     return True, 'Verified version ' + current
 
 
-def apply(life, item: Item) -> Tuple[bool, str]:
+def apply(life, item: Item, *, say=print) -> Tuple[bool, str]:
     try:
-        return _apply(life, item)
+        return _apply(life, item, say=say)
     except PROVIDER_ERRORS:
         return False, 'Update action failed safely; inspect the installation and retry discovery.'

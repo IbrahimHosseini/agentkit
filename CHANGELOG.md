@@ -5,6 +5,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-16
+
+### Changed
+
+- `agentkit update` now shows an animated spinner while checking for updates and applying each selection in an interactive terminal. Messages such as `Updating Claude CLI…` show which tool is running, followed by its result.
+- Progress clears before prompts and summaries, including after an interruption. Desktop download messages stay visible. Plain and quiet output remain free of animation.
+
 ## [0.13.0] - 2026-12-16
 
 ### Added
@@ -217,7 +224,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Claude Code plugin mode: `.claude-plugin/plugin.json` and `marketplace.json`. The agent log handles agent names with the `agentkit:` prefix.
 - `scripts/validate.sh`, `scripts/sync.sh` and a CI workflow for Ubuntu and macOS.
 
-[Unreleased]: https://github.com/IbrahimHosseini/agentkit/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/IbrahimHosseini/agentkit/compare/v0.13.1...HEAD
+[0.13.1]: https://github.com/IbrahimHosseini/agentkit/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/IbrahimHosseini/agentkit/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/IbrahimHosseini/agentkit/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/IbrahimHosseini/agentkit/compare/v0.11.0...v0.11.1

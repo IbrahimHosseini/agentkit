@@ -3,8 +3,10 @@ import atexit
 import os
 import sys
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass
-from itertools import zip_longest
+from itertools import cycle, zip_longest
+from threading import Event, Lock, Thread
 
 from . import platforms
 
@@ -14,7 +16,7 @@ STATUS_COLORS = {'ok': '32', 'fail': '31', 'failed': '31', 'warn': '33',
                  'kept': '33', 'skipped': '33', 'unsupported': '33',
                  'added': '32', 'updated': '32', 'installed': '32', 'removed': '32',
                  'replaced': '32', 'unchanged': '2', 'available': '32',
-                 'current': '2', 'manual': '33', 'unknown': '33', 'missing': '33'}
+                 'current': '2', 'previewed': '2', 'manual': '33', 'unknown': '33', 'missing': '33'}
 WORDMARK = (
     '  ████      ██████  ████████  ██    ██  ████████  ██    ██  ██████  ████████',
     '██ ░░░██  ██ ░░░░░░ ██░░░░░░░ ████  ██░  ░████░░░ ██░ ██ ░░  ░██░░░  ░████░░░',
@@ -142,8 +144,8 @@ class Terminal:
                 say(self.paint('AGENTKIT', '1;37'))
         say('agentkit ' + version)
 
-    def install_stage(self, label, status, say):
-        marker, ascii_marker, color, suffix = {
+    def install_stage(self, label, status, say, *, suffix=None):
+        marker, ascii_marker, color, default_suffix = {
             'active': ('◆', '>', '36', ''),
             'done': ('◇', '+', '32', ' complete'),
             'preview': ('◇', '-', '2', ' previewed'),
@@ -153,10 +155,60 @@ class Terminal:
             say(self.paint('│' if self.box else '|', '2'))
         if self._encodable(marker) != marker:
             marker = ascii_marker
-        lines = _wrap(self._text(label + suffix), max(1, self.columns - 4))
+        lines = _wrap(self._text(label + (default_suffix if suffix is None else suffix)),
+                      max(1, self.columns - 4))
         say(self.paint(marker, color) + '  ' + self.paint(lines[0], '1'))
         for line in lines[1:]:
             say(self.paint('│' if self.box else '|', '2') + '  ' + line)
+
+    @contextmanager
+    def spinner(self, label):
+        """Animate while work runs and yield a callback for persistent output."""
+        if not self.color:
+            yield lambda message: print(self._text(message), file=self.stream, flush=True)
+            return
+
+        frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
+        if self._encodable(frames) != frames:
+            frames = '|/-\\'
+        ellipsis = '…' if self._encodable('…') == '…' else '...'
+        label = self._text(label)
+        clear = '\r\x1b[K'
+        stopped = Event()
+        lock = Lock()
+        frames = cycle(frames)
+
+        def draw():
+            space = _columns(self.stream) - 3  # frame, separator and wrap margin
+            text = ''
+            if space > _width(ellipsis):
+                first = _wrap(label, space - _width(ellipsis))[0]
+                if _width(first + ellipsis) <= space:
+                    text = ' ' + self.paint(first + ellipsis, '1')
+            self.stream.write(clear + self.paint(next(frames), '36') + text)
+            self.stream.flush()
+
+        def animate():
+            while not stopped.wait(0.1):
+                with lock:
+                    draw()
+
+        def say(message):
+            with lock:
+                self.stream.write(clear + self._text(message) + '\n')
+                draw()
+
+        worker = Thread(target=animate, daemon=True)
+        try:
+            draw()
+            worker.start()
+            yield say
+        finally:
+            stopped.set()
+            if worker.ident is not None:
+                worker.join()
+            self.stream.write(clear)
+            self.stream.flush()
 
     def checklist(self, title, read_key, rows, toggle, validate=lambda: '', *, toggle_all=None,
                   choice_group='Optional agents', confirm='Confirm', selection_summary=None):
