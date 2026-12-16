@@ -604,9 +604,31 @@ update_failed() {
 }
 
 cmd_auto_update() {
-  local sub="${1:-status}"
+  local sub="${1:-status}" daily=0 verbose="" hook="" mode="" tool="$AGENTKIT_HOME/lib/agentkit_core/auto_update.py"
   [ $# -gt 0 ] && shift
-  parse_args "$@"; ui_init; need_python; claude_only auto-update; resolve_target
+  local opts=() arg
+  for arg in "$@"; do
+    case "$arg" in
+      --daily) [ "$sub" = on ] || die "--daily requires auto-update on"; daily=1 ;;
+      --verbose) [ "$sub" = status ] || die "--verbose requires auto-update status"; verbose=verbose ;;
+      *) opts+=("$arg") ;;
+    esac
+  done
+  parse_args ${opts[@]+"${opts[@]}"}; ui_init; need_python; resolve_target
+  [ "$DRY" = 1 ] && mode=dry
+  if [ "$daily" = 1 ]; then
+    [ -z "$PROJECT$TARGET_OPT" ] || die "daily scheduling is for all installed user targets"
+    if [ "$DRY" != 1 ]; then
+      ask "Schedule a daily user job at 10:00 to update agentkit and managed files only?" || return 1
+    fi
+    python3 -I "$tool" on "$AGENTKIT_HOME" "$mode"
+    return $?
+  fi
+  claude_only auto-update
+  if [ "$sub" = off ] && [ -z "$PROJECT" ]; then
+    python3 -I "$tool" off "$AGENTKIT_HOME" "$mode" || return 1
+    if [ ! -e "$MANIFEST" ] && [ ! -e "$SETTINGS" ] && [ -f "$CODEX_HOME/agentkit/manifest.json" ]; then return 0; fi
+  fi
   local cmd="$AGENTKIT_HOME/hooks/update-check.sh"
   local preference="$STATE/auto-update-disabled" path remaining
   if [ "$sub" = on ] || [ "$sub" = off ]; then
@@ -630,7 +652,12 @@ cmd_auto_update() {
         (set -C; : > "$preference") || die "cannot save auto-update preference"
       fi ;;
     status)
-      if [ -f "$SETTINGS" ] && py hook-has "$SETTINGS" agentkit-auto-update 2> /dev/null; then echo "auto-update: on"; else echo "auto-update: off"; fi ;;
+      if [ -f "$SETTINGS" ] && py hook-has "$SETTINGS" agentkit-auto-update 2> /dev/null; then hook=hook; fi
+      if [ -n "$PROJECT" ]; then
+        if [ -n "$hook" ]; then echo "auto-update: on"; else echo "auto-update: off"; fi
+      else
+        python3 -I "$tool" status "$AGENTKIT_HOME" "$hook" "$verbose"
+      fi ;;
     *) die "usage: agentkit auto-update on|off|status" ;;
   esac
 }
@@ -679,7 +706,7 @@ agentkit: shared Claude Code agents and skills
         doctor default to every target that is installed. --project is claude only.
         claude-md also covers the Codex AGENTS.md block.
   agentkit update [--target T] [--project DIR] [--quiet] [--force] [--dry-run]
-  agentkit auto-update on|off|status       (claude only)
+  agentkit auto-update on [--daily] | off | status [--verbose]
   agentkit uninstall [--target T] [--project DIR] [--purge] [--dry-run] [--yes]
   agentkit doctor [--target T] [--project DIR]
   agentkit log report|resolve|export|merge [args]

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List
 
 import codex
-from . import desktop, integrations, models, platforms, selection, ui
+from . import auto_update, desktop, integrations, models, platforms, selection, ui, updates
 from .managed import FileChanges, atomic_write, digest, linked_parent, load_manifest, read_manifest, remove_guarded_tree
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -22,7 +22,15 @@ END = '<!-- agentkit:end -->'
 
 
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog='agentkit', description='Commands: install update models doctor uninstall version help; POSIX only: auto-update log feedback')
+    background_help = (
+        'POSIX background updates:\n'
+        '  agentkit auto-update on --daily\n'
+        '  agentkit auto-update off\n'
+        '  agentkit auto-update status --verbose'
+    )
+    p = argparse.ArgumentParser(prog='agentkit', formatter_class=argparse.RawDescriptionHelpFormatter,
+                                description='Commands: install update models doctor uninstall version help; POSIX only: auto-update log feedback',
+                                epilog=None if platforms.is_windows() else background_help)
     p.add_argument('command', nargs='?', default='help')
     p.add_argument('--target', choices=['claude', 'codex', 'both'])
     p.add_argument('--project', type=Path)
@@ -759,12 +767,16 @@ class Lifecycle:
     def uninstall(self) -> None:
         if not self.args.dry_run and not self.ask('Remove agentkit files, hooks and the instruction blocks (CLAUDE.md, AGENTS.md, config.toml) for: ' + ' '.join(self.targets()) + '?'):
             raise ValueError('aborted')
-        for target in self.targets():
+        targets = self.targets()
+        for target in targets:
+            if not (self.homes[target] / 'agentkit/manifest.json').exists():
+                raise ValueError('agentkit is not installed in ' + str(self.homes[target]))
+        if not platforms.is_windows():
+            auto_update.remove_if_last(self)
+        for target in targets:
             self.current = target
             self.say('target ' + self.terminal.target_label(target) + ': ' + str(self.target))
             manifest = self.target / 'agentkit/manifest.json'
-            if not manifest.exists():
-                raise ValueError('agentkit is not installed in ' + str(self.target))
             managed_files = load_manifest(manifest)
             cleanup_dirs = {self.target / 'agentkit'}
             files = []
@@ -812,7 +824,6 @@ class Lifecycle:
                 if self.args.purge and (self.target / 'agentkit').exists():
                     remove_guarded_tree(self.target / 'agentkit')
         self.say('Not removed: gstack and the karpathy plugin.')
-        targets = self.targets()
         cleanup = []
         if 'claude' in targets:
             action = 'delete ' + str(self.homes['claude'] / 'skills/gstack') + ' and the settings.json entries marked _gstack_source'
@@ -827,7 +838,10 @@ class Lifecycle:
             for target, _, action in cleanup:
                 self.say(('  gstack:   ' if target == 'claude' else '  gstack (codex): ') + action)
         if self.args.purge and not self.args.project:
-            # Refuse checkout deletion; retained clone is harmless and protects arbitrary overrides.
+            if any(name not in targets and (home / 'agentkit/manifest.json').is_file()
+                   for name, home in self.homes.items()):
+                self.say('Kept shared checkout and launcher for the remaining installation.')
+                return
             default = self.home.resolve() / '.agentkit'
             link = self.home / '.local/bin/agentkit'
             if self.root == default and (self.root / '.git').is_dir():
@@ -887,6 +901,8 @@ class Lifecycle:
                 check('ok', 'AGENTKIT_HOME is clean')
         else:
             check('warn', 'AGENTKIT_HOME is not a git clone (update will not work)')
+        if not platforms.is_windows():
+            check('ok', auto_update.summary(self))
         if checks:
             self.say('Environment')
             show_checks()
@@ -974,7 +990,7 @@ class Lifecycle:
             'if claude plugin list 2>/dev/null | grep -q andrej-karpathy-skills; then '
             'echo "  ok    karpathy plugin"; else echo "  warn  karpathy plugin not installed"; fi; fi; '
             'if [ -f "$SETTINGS" ] && py hook-has "$SETTINGS" agentkit-auto-update 2>/dev/null; then '
-            'echo "  ok    auto-update on"; else echo "  warn  auto-update off (agentkit auto-update on)"; fi; fi'
+            'echo "  ok    legacy SessionStart auto-update on"; else echo "  warn  legacy SessionStart auto-update off"; fi; fi'
         )
         scripts = {
             'doctor': diagnostics,
@@ -1003,7 +1019,8 @@ class Lifecycle:
         result = platforms.run(['bash', '-c', script, '_', str(self.root / 'lib/legacy-cli.sh')] + opts,
                                stdout=stdout, text=capture)
         if result.returncode:
-            raise ValueError(f'{stage} integration failed (exit {result.returncode}); review the failed stage and its output/log above, fix the reported issue, then rerun agentkit install')
+            command = 'update' if stage == 'update' else 'install'
+            raise ValueError(f'{stage} integration failed (exit {result.returncode}); review the failed stage and its output/log above, fix the reported issue, then rerun agentkit {command}')
         return result.stdout if capture else None
 
     def execute(self) -> int:
@@ -1060,28 +1077,7 @@ class Lifecycle:
                 else:
                     self.say(self.terminal.status('Done. Run agentkit doctor to check the setup.', 'ok'))
         elif cmd == 'update':
-            if not (self.root / '.git').exists():
-                raise ValueError(str(self.root) + ' is not a git clone, cannot update')
-            for target in self.targets():
-                if not (self.homes[target] / 'agentkit/manifest.json').is_file():
-                    raise ValueError('agentkit is not installed in ' + str(self.homes[target]))
-            if not self.args.dry_run:
-                proc = platforms.run(['git', '-C', str(self.root), 'status', '--porcelain'], capture_output=True, text=True, check=True)
-                if proc.stdout.strip():
-                    raise ValueError('local changes: update refused; inspect git status')
-                branch = platforms.run(['git', '-C', str(self.root), 'symbolic-ref', '--quiet', '--short', 'HEAD'],
-                                       capture_output=True, text=True)
-                if branch.returncode or branch.stdout.strip() != 'main':
-                    self.notify_update_failure()
-                    raise ValueError('update requires the main branch; switch this checkout to main, then retry')
-                if self.args.apply_fetched_update:
-                    if self.checkout_revision() != self.args.apply_fetched_update:
-                        raise ValueError('checkout changed while fetching the update; retry agentkit update')
-                else:
-                    return self.fetch_update()
-            else:
-                self.say('[dry-run] fetch only origin/main (no tags), then fast-forward main')
-            return self.apply_update()
+            return updates.run(self, ROOT)
         elif cmd == 'models':
             models.commit(self, models.configure(self))
         elif cmd == 'doctor':
@@ -1093,50 +1089,6 @@ class Lifecycle:
         if platforms.is_windows() and cmd == 'install':
             self.say('Native Windows: gstack, karpathy plugin, Bash hooks and auto-update integrations are not installed.')
         return 0
-
-    def checkout_revision(self):
-        return platforms.run(['git', '-C', str(self.root), 'rev-parse', 'HEAD'],
-                             capture_output=True, text=True, check=True).stdout.strip()
-
-    def fetch_update(self) -> int:
-        self.say('[1/2] Downloading updates from origin/main ...')
-        before = self.checkout_revision()
-        try:
-            # Override the clone's broad fetch refspec and disable tag
-            # auto-following. Never fetch release/development branches.
-            platforms.run(['git', '-C', str(self.root), 'fetch', '--no-tags', '--no-recurse-submodules',
-                           'origin', 'refs/heads/main:refs/remotes/origin/main'],
-                          capture_output=True, text=True, check=True)
-            platforms.run(['git', '-C', str(self.root), 'merge', '--ff-only', '--no-stat',
-                           'refs/remotes/origin/main'], capture_output=True, text=True, check=True)
-        except subprocess.CalledProcessError as error:
-            self.notify_update_failure()
-            raise ValueError('origin/main update failed: ' +
-                             (error.stderr or error.stdout or 'Git failed').strip() +
-                             '. Fix it by hand: cd ' + str(self.root) + ' && git status')
-        after = self.checkout_revision()
-        if after == before and self.root == ROOT:
-            return self.apply_update()
-        # A fast-forward replaced files on disk, while this process still has
-        # the old installer imported. Run the fetched code with the same options.
-        return platforms.run([sys.executable, '-I', str(self.root / 'lib/agentkit.py'),
-                              *self.argv, '--apply-fetched-update', after]).returncode
-
-    def apply_update(self) -> int:
-        self.say('[2/2] Applying agentkit ' + self.version + ' ...')
-        for target in self.targets():
-            self.current = target
-            if not (self.target / 'agentkit/manifest.json').exists():
-                raise ValueError('agentkit is not installed in ' + str(self.target))
-            self.say('  Updating ' + self.terminal.target_label(target) + ' ...')
-            self.sync('update')
-            if target == 'claude':
-                self.posix_integration('update')
-        self.say('Update complete: agentkit ' + self.version)
-        if platforms.is_windows():
-            self.say('Native Windows: gstack, karpathy plugin, Bash hooks and auto-update integrations are not installed.')
-        return 0
-
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -1152,9 +1104,16 @@ def main(argv=None) -> int:
             if value is not None and value not in ('claude', 'codex', 'both'):
                 raise ValueError("--target: unknown value '" + value + "' (claude|codex|both)")
         lifecycle = Lifecycle(parser().parse_args(argv), argv)
+        if lifecycle.args.command == 'update' and not (lifecycle.args.dry_run or lifecycle.args.apply_fetched_update):
+            with auto_update.update_lock(lifecycle.root):
+                result = lifecycle.execute()
+                if result:
+                    lifecycle.notify_update_failure()
+                return result
         return lifecycle.execute()
     except KeyboardInterrupt:
-        print('error: installation interrupted by the user; completed steps may remain. Review the installation and rerun when ready.', file=sys.stderr)
+        operation = 'update' if 'lifecycle' in locals() and lifecycle.args.command == 'update' else 'installation'
+        print(f'error: {operation} interrupted by the user; completed steps may remain. Review the output and rerun when ready.', file=sys.stderr)
         return 130
     except (ValueError, OSError, EOFError, codex.Fail, subprocess.SubprocessError) as exc:
         print('error: ' + str(exc), file=sys.stderr)
@@ -1169,4 +1128,9 @@ def main(argv=None) -> int:
                 for row in lifecycle.rows:
                     print('  ' + '  '.join(row), file=sys.stderr)
             print('  failed: ' + str(exc), file=sys.stderr)
+        if 'lifecycle' in locals() and lifecycle.args.command == 'update' and not lifecycle.args.apply_fetched_update:
+            try:
+                lifecycle.notify_update_failure()
+            except OSError as error:
+                print('error: could not record the update failure: ' + str(error), file=sys.stderr)
         return 1

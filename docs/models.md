@@ -55,6 +55,8 @@ Failures report a safe reason and next action, then use a clearly labeled local,
 
 Choices are saved per target in `agentkit/model-overrides.json` (under `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, or the project's `.claude` directory). That file stores model IDs and effort, never credentials. Updates apply saved choices over the latest agent instructions. Restore-default removes an agent's override so future upstream defaults apply again. Ordinary uninstall retains these preferences with other state; `uninstall --purge` removes them.
 
+On the direct Anthropic API, the `opus` and `sonnet` aliases currently select Opus 5.5 and Sonnet 5.5. Other providers may resolve them differently. See [Claude Code model aliases](https://code.claude.com/docs/en/model-config#model-aliases). The default Codex mapping uses `gpt-6.2-sol` for `opus` and `gpt-6-luna` for `sonnet`.
+
 The picker skips unmanaged, manually edited, missing installed, or linked agent files, even with an install's `--force`; it does not save an unapplied choice. The normal installer retains its existing `--force` behavior. Only the selected target preferences, manifest and agent files are read and changed after selection. Selected files, preferences and manifest hashes are validated and backed up before saving. A failed save attempts to restore the entire selection, including changes across both targets, and reports backup paths if recovery fails.
 
 Catalog tests use fake CLIs and a fake SDK. Real authenticated Claude/Codex catalog discovery, native Windows helper execution and WSL2 remain unverified.
