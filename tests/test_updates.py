@@ -1,15 +1,17 @@
 """Offline regression coverage for update scheduling and background state."""
 import json
+import io
 import os
 from contextlib import nullcontext
 from pathlib import Path
 import tempfile
+from threading import Event
 import unittest
 from unittest import mock
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'lib'))
-from agentkit_core import auto_update, scheduler, update_providers, updates
+from agentkit_core import auto_update, scheduler, ui, update_providers, updates
 
 
 class UpdateTests(unittest.TestCase):
@@ -143,6 +145,61 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(updates.apply_choice(life, item, 'a' * 40, 'b' * 40, self.root),
                              'Would run the selected updater')
         apply.assert_not_called()
+
+    def test_progress_uses_spinner_for_interactive_terminal(self):
+        class TTY(io.StringIO):
+            def __init__(self):
+                super().__init__()
+                self.frames = set()
+                self.two_frames = Event()
+            def isatty(self):
+                return True
+            def write(self, text):
+                result = super().write(text)
+                if text.startswith('\r\x1b[K') and len(text) > 4:
+                    self.frames.add(text[4:10])
+                    if len(self.frames) >= 2:
+                        self.two_frames.set()
+                return result
+        stream = TTY()
+        life = self.interactive_life()
+        life.args.quiet = False
+        life.args.yes = False
+        with mock.patch.dict(os.environ, {'TERM': 'xterm-256color', 'COLUMNS': '80'}, clear=False):
+            os.environ.pop('NO_COLOR', None)
+            with mock.patch.object(ui, '_windows_vt', return_value=True):
+                life.terminal = ui.Terminal(stream)
+            with updates.progress(life, 'Updating Claude CLI'):
+                self.assertTrue(stream.two_frames.wait(2), 'spinner did not draw two frames')
+        output = stream.getvalue()
+        self.assertGreaterEqual(len(stream.frames), 2)
+        self.assertIn('Updating Claude CLI', output)
+        self.assertTrue(output.endswith('\r\x1b[K'))
+
+    def test_progress_falls_back_to_plain_status_without_animation(self):
+        life = self.interactive_life()
+        life.terminal.color = False
+        with updates.progress(life, 'Checking for updates', plain=True):
+            pass
+        life.say.assert_called_once_with('Checking for updates...')
+        life.terminal.spinner.assert_not_called()
+
+    def test_progress_closes_spinner_when_action_raises(self):
+        life = self.interactive_life()
+        class TTY(io.StringIO):
+            def isatty(self):
+                return True
+        stream = TTY()
+        life.args.quiet = False
+        life.args.yes = False
+        with self.assertRaises(KeyboardInterrupt):
+            with mock.patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=False):
+                os.environ.pop('NO_COLOR', None)
+                with mock.patch.object(ui, '_windows_vt', return_value=True):
+                    life.terminal = ui.Terminal(stream)
+                with updates.progress(life, 'Updating Codex CLI'):
+                    raise KeyboardInterrupt()
+        self.assertTrue(stream.getvalue().endswith('\r\x1b[K'))
 
     def test_background_result_parsing_and_unsafe_state_guard(self):
         state = self.home / 'state'
