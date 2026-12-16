@@ -13,7 +13,8 @@ TARGET_COLORS = {'claude': ('33', '38;5;173'), 'codex': ('36', '38;5;73')}
 STATUS_COLORS = {'ok': '32', 'fail': '31', 'failed': '31', 'warn': '33',
                  'kept': '33', 'skipped': '33', 'unsupported': '33',
                  'added': '32', 'updated': '32', 'installed': '32', 'removed': '32',
-                 'replaced': '32', 'unchanged': '2'}
+                 'replaced': '32', 'unchanged': '2', 'available': '32',
+                 'current': '2', 'manual': '33', 'unknown': '33', 'missing': '33'}
 WORDMARK = (
     '  ████      ██████  ████████  ██    ██  ████████  ██    ██  ██████  ████████',
     '██ ░░░██  ██ ░░░░░░ ██░░░░░░░ ████  ██░  ░████░░░ ██░ ██ ░░  ░██░░░  ░████░░░',
@@ -32,6 +33,7 @@ class ChoiceRow:
     detail: str = ''
     target: str = ''
     required: bool = False
+    status: str = ''
 
 
 def _windows_vt(stream):
@@ -156,7 +158,8 @@ class Terminal:
         for line in lines[1:]:
             say(self.paint('│' if self.box else '|', '2') + '  ' + line)
 
-    def checklist(self, title, read_key, rows, toggle, validate=lambda: '', *, toggle_all=None):
+    def checklist(self, title, read_key, rows, toggle, validate=lambda: '', *, toggle_all=None,
+                  choice_group='Optional agents', confirm='Confirm', selection_summary=None):
         """Show a live view of choices. Return False when the user cancels."""
         active = None
         height = 0
@@ -170,7 +173,7 @@ class Terminal:
         controls = ['↑/↓ Move' if graphical else 'Up/Down Move', 'Space Toggle']
         if toggle_all is not None:
             controls.append('Ctrl+A Toggle All')
-        controls.extend(('Enter Confirm', 'Esc Cancel'))
+        controls.extend(('Enter ' + confirm, 'Esc Cancel'))
         controls = (' · ' if graphical else ' | ').join(controls)
         width = max(1, self.columns - (4 if graphical else 1))
 
@@ -187,7 +190,11 @@ class Terminal:
             detail = self._text(choice.detail)
             label = _wrap(label, max(1, label_width))[0]
             available = label_width - _width(label) - 2
-            detail = '  ' + self.paint(_wrap(detail, available)[0], '2') if detail and available > 0 else ''
+            if detail and available > 0:
+                detail = _wrap(detail, available)[0]
+                detail = '  ' + (self.status(detail, choice.status) if choice.status else self.paint(detail, '2'))
+            else:
+                detail = ''
             styled = self.paint(label, '1') if selected else self.target_label(label, choice.target) if choice.target else label
             return rail + f'{pointer} {mark} ' + styled + detail
 
@@ -207,15 +214,17 @@ class Terminal:
                 if required:
                     lines.append(rail + divider + self.paint('Required agents', '1'))
                     lines.extend(display_row(row, False) for row in required)
-                lines.append(rail + divider + self.paint('Optional agents', '1'))
+                lines.append(rail + divider + self.paint(choice_group, '1'))
                 query = self._text(search)[-max(1, width - 9):]
                 lines.append(rail + 'Search: ' + self.paint(query + ('▌' if graphical and self._encodable('▌') == '▌' else '_'), '36'))
+            if selection_summary is not None:
+                lines.extend(rail + self.paint(line, '2') for line in _wrap(selection_summary(keys), width))
             lines.extend(rail + self.paint(line, '2') for line in _wrap(controls, width))
             page = min(len(choices), max(1, height_available - len(lines) - 3))
             start = max(0, min(index - page // 2, len(choices) - page))
             lines.extend(display_row(row, row.key == active) for row in choices[start:start + page])
             if not choices:
-                lines.append(rail + self.paint('No matching optional agents', '2'))
+                lines.append(rail + self.paint('No matching ' + choice_group.lower(), '2'))
             elif page < len(choices):
                 lines.append(rail + self.paint(f'{start + 1}-{start + page} of {len(choices)}', '2'))
             if notice:

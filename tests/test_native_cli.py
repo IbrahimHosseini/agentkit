@@ -634,6 +634,60 @@ class NativeLifecycleTests(unittest.TestCase):
         self.assertEqual(sentinel.read_bytes(), b'global user agent\n')
         self.assertFalse((project / '.claude/agents/backend.md').exists())
 
+    @unittest.skipIf(os.name == 'nt', 'daily scheduler integration is POSIX-only')
+    def test_partial_target_purge_preserves_shared_checkout_launcher_and_daily_schedule(self):
+        default_clone = self.home / '.agentkit'
+        shutil.move(str(self.repo), str(default_clone))
+        self.repo = default_clone
+        self.env['AGENTKIT_HOME'] = str(default_clone)
+        self.env['XDG_CONFIG_HOME'] = str(self.scratch / 'xdg config')
+        launcher_dir = self.home / '.local/bin'
+        launcher_dir.mkdir(parents=True)
+        launcher = launcher_dir / 'agentkit'
+        launcher.symlink_to(default_clone / 'bin/agentkit')
+        self.install('both', '--skip', 'hooks')
+
+        manager = self.stubs / ('launchctl' if sys.platform == 'darwin' else 'systemctl')
+        active = self.scratch / 'fake-scheduler-active'
+        if sys.platform == 'darwin':
+            script = ('#!/bin/sh\ncase "$1" in\n'
+                      f'  print) if test -f "{active}"; then exit 0; else exit 113; fi ;;\n'
+                      f'  bootstrap) : > "{active}" ;;\n'
+                      f'  bootout) rm -f "{active}" ;;\n'
+                      '  *) exit 2 ;;\nesac\n')
+        else:
+            script = ('#!/bin/sh\ncase "$2" in\n'
+                      f'  is-active) if test -f "{active}"; then exit 0; else exit 3; fi ;;\n'
+                      f'  enable) : > "{active}" ;;\n'
+                      f'  disable) rm -f "{active}" ;;\n'
+                      '  daemon-reload) exit 0 ;;\n'
+                      '  *) exit 2 ;;\nesac\n')
+        manager.write_text(script, encoding='utf-8')
+        manager.chmod(0o755)
+        schedule_cmd = [sys.executable, '-I', str(default_clone / 'lib/agentkit_core/auto_update.py'),
+                        'on', str(default_clone)]
+        scheduled = subprocess.run(schedule_cmd, cwd=self.scratch, env=self.env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8')
+        self.assertEqual(scheduled.returncode, 0, scheduled.stdout)
+        schedule_dir = Path(self.env['XDG_CONFIG_HOME']) / 'systemd/user'
+        if sys.platform == 'darwin':
+            schedule_dir = self.home / 'Library/LaunchAgents'
+        schedule_files = list(schedule_dir.glob('org.agentkit.daily-update.*'))
+        self.assertTrue(schedule_files, 'daily scheduler files were not created in scratch config')
+
+        self.cli('uninstall', '--target', 'codex', '--yes', '--purge')
+        self.assertTrue((default_clone / '.git').is_dir(), 'partial purge removed shared checkout')
+        self.assertTrue(launcher.is_symlink(), 'partial purge removed shared launcher')
+        self.assertTrue(all(path.is_file() for path in schedule_files), 'partial purge removed daily schedule')
+        self.assertTrue((self.claude / 'agentkit/manifest.json').is_file(), 'partial purge removed Claude')
+        self.assertFalse((self.codex / 'agentkit/manifest.json').exists())
+
+        self.cli('uninstall', '--target', 'claude', '--yes', '--purge')
+        self.assertFalse((default_clone / '.git').exists(), 'final purge kept the shared checkout')
+        self.assertFalse(launcher.exists(), 'final purge kept the shared launcher')
+        self.assertFalse(launcher.is_symlink(), 'final purge kept the launcher symlink')
+        self.assertFalse(any(path.exists() for path in schedule_files), 'final purge kept daily scheduler files')
+
     def test_update_fast_forwards_and_refreshes_managed_agent(self):
         self.install('claude')
         before = (self.claude / 'agents/backend.md').read_bytes()

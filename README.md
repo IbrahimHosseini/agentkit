@@ -45,13 +45,17 @@ The CLI must be installed and signed in. See the [model guide](docs/models.md) t
 
 | What you want to do | Command |
 |---|---|
-| Update agentkit and its managed files | `agentkit update` |
+| Choose Agentkit and dependency updates | `agentkit update` |
+| Enable daily Agentkit updates on macOS or Linux | `agentkit auto-update on --daily` |
+| Check the last background result | `agentkit auto-update status --verbose` |
 | List the models and reasoning effort assigned to your Codex agents | `agentkit models --target codex --yes` |
 | Browse available models without saving changes | `agentkit models --target codex --agent backend --dry-run` |
 | Change the model for the Codex `backend` agent | `agentkit models --target codex --agent backend` |
 | Check your installation | `agentkit doctor` |
 
 For either model picker command, answer `y` to see the available models. Confirm the final settings to save when running without `--dry-run`. Use `--target claude` for Claude Code agents.
+
+Interactive `agentkit update` also checks supported apps and dependencies. See the [maintenance guide](docs/maintenance.md) for choices and update limits.
 
 ## Guides
 

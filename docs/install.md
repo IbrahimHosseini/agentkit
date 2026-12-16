@@ -12,6 +12,8 @@
 | `gh` | optional | `agentkit feedback`. |
 | `bun` | required for gstack | Install and run gstack. Not required when you decline or skip gstack, or on native Windows. |
 
+`agentkit update` can interactively check supported user apps and dependencies. It uses only native or supported package-manager updates. It reports items that need manual work or have an unknown or partial result; see [Maintenance](maintenance.md#interactive-dependency-updates).
+
 On macOS and Linux, when a tool is missing, install does this:
 
 1. It prints a list of all tools. `✓` means found. `✗` means missing or too old.
@@ -232,7 +234,7 @@ With target codex, agentkit converts each `agents/<name>.md` to a Codex custom a
 
 | Claude model | Codex model | Effort |
 |---|---|---|
-| `opus` | `gpt-6.1-sol` | `high` |
+| `opus` | `gpt-6.2-sol` | `high` |
 | `sonnet` | `gpt-6-luna` | `medium` |
 
 - An `effort:` line in the agent file overrides the effort. To change a model, edit `codex/models.map`.

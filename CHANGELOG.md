@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+### Added
+
+- Choose updates for Agentkit, Claude and Codex apps and CLIs, gstack, and supported tools in the terminal. Review versions, search the list, toggle items with Space, and press Enter to apply the selection.
+- Schedule daily Agentkit updates at 10:00 local time with `agentkit auto-update on --daily` on macOS and Linux. Check the last result with `agentkit auto-update status --verbose`. Background updates leave external tools alone.
+
+### Changed
+
+- Use `gpt-6.2-sol` for the default Codex mapping of `opus`. Keep `gpt-6-luna`, Claude model aliases, and saved model and effort choices.
+
+### Fixed
+
+- Keep the shared checkout, launcher, and daily schedule when you purge one provider and another remains installed.
+
 ## [0.12.0] - 2026-12-07
 
 ### Changed
@@ -202,7 +217,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Claude Code plugin mode: `.claude-plugin/plugin.json` and `marketplace.json`. The agent log handles agent names with the `agentkit:` prefix.
 - `scripts/validate.sh`, `scripts/sync.sh` and a CI workflow for Ubuntu and macOS.
 
-[Unreleased]: https://github.com/IbrahimHosseini/agentkit/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/IbrahimHosseini/agentkit/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/IbrahimHosseini/agentkit/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/IbrahimHosseini/agentkit/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/IbrahimHosseini/agentkit/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/IbrahimHosseini/agentkit/compare/v0.10.3...v0.11.0

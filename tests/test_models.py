@@ -407,7 +407,7 @@ class ModelTests(unittest.TestCase):
         self.assertIn('│ Effort ', output)
         proposal = output.split('Proposed model settings:', 1)[1]
         self.assertRegex(proposal, r'│ claude\s+│ backend\s+│ opus\s+│ medium\s+│')
-        self.assertRegex(proposal, r'│ codex\s+│ backend\s+│ gpt-6\.1-sol\s+│ high\s+│')
+        self.assertRegex(proposal, r'│ codex\s+│ backend\s+│ gpt-6\.2-sol\s+│ high\s+│')
         self.assertIn('Model changes cancelled.', proposal)
         self.assertNotIn('\x1b', output)
 

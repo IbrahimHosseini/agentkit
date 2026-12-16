@@ -1988,7 +1988,7 @@ t_codex_install() {
   # Check both model aliases against the intended defaults, independently of the map.
   assert_grep "$CODEX/agents/backend.toml" 'model = "gpt-6-luna"'
   assert_grep "$CODEX/agents/backend.toml" 'model_reasoning_effort = "medium"'
-  assert_grep "$CODEX/agents/security.toml" 'model = "gpt-6.1-sol"'
+  assert_grep "$CODEX/agents/security.toml" 'model = "gpt-6.2-sol"'
   assert_grep "$CODEX/agents/backend.toml" 'sandbox_mode = "workspace-write"'
   assert_grep "$CODEX/agents/security.toml" 'sandbox_mode = "read-only"'
   assert_grep "$CODEX/agents/security.toml" 'model_reasoning_effort = "high"'
@@ -2195,7 +2195,7 @@ t_piped_install_and_update_setting_prompts() {
   assert_nofile "$CODEX/config.toml"
   assert_nofile "$CODEX/AGENTS.md"
 
-  run_pty_answers '[["config.toml? [y/N]", "n"], ["AGENTS.md? [y/N]", "y"]]' \
+  TERM=xterm-256color run_pty_answers '[["Choose updates", "keys= \r"], ["config.toml? [y/N]", "n"], ["AGENTS.md? [y/N]", "y"]]' \
     "$AK" update --target codex
   assert_rc 0 "manual update asks separately for each missing setting"
   assert_nofile "$CODEX/config.toml"

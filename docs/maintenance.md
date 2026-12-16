@@ -6,7 +6,7 @@
 agentkit update
 ```
 
-This fetches and fast-forwards `main` in `~/.agentkit`, then applies the update with the fetched version of Agentkit.
+In a terminal, choose which updates to apply. Selecting Agentkit fast-forwards `main` in `~/.agentkit` and runs the new version to refresh managed files. When the checkout is current, you can still select Agentkit to sync the installed files.
 
 - A file you did not edit is updated.
 - A file you edited is kept. The new version is written next to it as `<file>.agentkit-new`. Compare the two and merge by hand.
@@ -18,7 +18,26 @@ This fetches and fast-forwards `main` in `~/.agentkit`, then applies the update 
 - `agentkit update --force` replaces your edited files, after a backup.
 - `agentkit update --dry-run` shows what would happen.
 
-If `git pull` fails (local commits or changes in `~/.agentkit`), fix the clone by hand: `cd ~/.agentkit && git status`.
+### Interactive dependency updates
+
+The check runs even when Agentkit is current. The list shows installed and available versions or Git revisions. The installer and updater use the same keyboard controls.
+
+- Use ↑ and ↓ to move and Space to toggle an item. Type to search. Ctrl+A toggles all selectable items in the filtered list.
+- Enter applies all selected items, including any hidden by the search. Esc or an empty selection cancels. Use `agentkit update --dry-run` to preview the selection.
+- Available Agentkit, Claude and Codex app and CLI updates and gstack start selected. Other tools and same-revision sync start unselected.
+- The summary lists successes and failures. A failed component does not roll back other completed updates. Check the error before retrying.
+
+| Component | How Agentkit checks and updates it |
+|---|---|
+| Claude and Codex desktop | On macOS, check the publisher feed. Quit the app before updating. A writable installation, matching version, publisher signature and compatible app build are required. On other platforms use the desktop updater. |
+| Claude Code and Codex CLI | Check the detected standalone, global npm or Homebrew installation. Use the vendor command or the matching package manager. |
+| gstack | Check a clean official clone on `main`, fast-forward to the reviewed revision and run setup for the detected hosts. Requires Bun. |
+| Bun, Git, Python, GitHub CLI, Node.js and npm | Check installed tools. Supported sources include Homebrew, native Bun and global npm. System-managed tools may require manual updates. |
+| Karpathy | Compare the user-level Claude plugin revision with upstream and show the manual command when it differs. |
+
+An unknown version or manual update stays unselected. The updater does not install missing tools. Use `--target claude` or `--target codex` to filter providers. Project updates skip external tools. Runs with `--quiet`, `--yes` or redirected input or output update only Agentkit and its managed files.
+
+If the Agentkit checkout is dirty or has diverged from `origin/main`, inspect it with `git -C ~/.agentkit status`.
 
 ### Auto-update
 
@@ -28,17 +47,23 @@ Project installations with `--project` do not add the auto-update hook by defaul
 
 ```bash
 agentkit auto-update on
+agentkit auto-update on --daily
 agentkit auto-update off
 agentkit auto-update status
+agentkit auto-update status --verbose
 ```
 
-In 0.3.1 and later, `off` removes the managed hook and saves your choice. Updates and repeated installations keep auto-update off until you enable it with `on`.
+Plain `on` enables the Claude SessionStart hook. The hook starts a background check on the first eligible session after 24 hours. You can override this interval in seconds with `AGENTKIT_UPDATE_INTERVAL`.
 
-Existing installations keep their current hook state during `agentkit update`. An older installation with no auto-update hook stays off. Run `agentkit auto-update on` to enable it. A repeated user-level `install` offers the hook unless you saved an `off` choice with 0.3.1 or later.
+Use `on --daily` to schedule a separate check at **10:00 local time**. This works with a Codex-only installation. The macOS LaunchAgent or Linux systemd user timer runs under your account, without an open Claude or Codex session. It needs an available user session and network access. The scheduler and hook share a lock and check history. The daily job skips a check already performed that day.
 
-`on` adds a SessionStart hook to `settings.json`. At session start, the hook checks if the last check is older than one day. If yes, it starts `agentkit update --quiet` in the background. The log is `~/.claude/agentkit/update.log`. When it grows over 256 KB, the hook keeps only the last 100 KB. The update is fast-forward only. The hook never blocks the session. If the last background update needs attention, the hook prints one line at the next session start.
+The job records the Python executable, checkout and target directories. Use the same environment for `status` and `off`. Before moving the installation or changing Python paths, turn off the job and then enable it from the new environment. Agentkit preserves a job whose definition differs from the expected files.
 
-To change the interval, set `AGENTKIT_UPDATE_INTERVAL` (seconds).
+`off` disables the daily job and the managed Claude hook. Reinstalling respects a saved hook opt-out. Updating never opts you into a scheduler. Purging one provider keeps the shared checkout, launcher and daily job for the remaining provider. Removing the last user installation removes its managed schedule. Native Windows does not support background scheduling.
+
+Both triggers run `agentkit update --quiet`. Success is silent. `status --verbose` shows the trigger, last attempt, result, last successful check, last successful checkout update and log location. An old timestamp without a recorded outcome shows `unknown`. `agentkit doctor` also reports the latest background check.
+
+Logs live in the Claude configuration directory under `agentkit/update.log`, or under `CODEX_HOME/agentkit` for Codex-only installs. Above 256 KiB the runner retains the last 100 KiB. The Claude hook reports a previous failure once on the next session.
 
 ## Agent log
 
